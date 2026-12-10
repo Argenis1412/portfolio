@@ -2,7 +2,7 @@
 
 import base64
 import json
-from unittest.mock import AsyncMock, Mock, PropertyMock, patch
+from unittest.mock import AsyncMock, PropertyMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -80,7 +80,9 @@ def test_unhandled_500_includes_cors_and_security_headers():
         )
     assert resp.status_code == 500
     assert resp.json()["error"]["code"] == "UNEXPECTED_ERROR"
-    assert resp.headers.get("access-control-allow-origin") == "https://argenisbackend.com"
+    assert (
+        resp.headers.get("access-control-allow-origin") == "https://argenisbackend.com"
+    )
     assert resp.headers.get("x-content-type-options") == "nosniff"
     assert "x-request-id" in resp.headers
 
@@ -89,7 +91,10 @@ def test_metrics_non_ascii_basic_auth_returns_401_not_500(client):
     token = base64.b64encode("usuário:sênha".encode("utf-8")).decode("ascii")
     with (
         patch.object(
-            type(settings), "is_production", new_callable=PropertyMock, return_value=True
+            type(settings),
+            "is_production",
+            new_callable=PropertyMock,
+            return_value=True,
         ),
         patch.object(settings, "metrics_basic_auth_username", "admin"),
         patch.object(settings, "metrics_basic_auth_password", "secret"),
