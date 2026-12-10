@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import re
 
+import anyio
 import structlog
 from fastapi import Request
 
@@ -102,17 +103,21 @@ class ContactGuard:
         await spam_dedup_store.release(content_hash)
 
     @staticmethod
-    def apply_rate_limits(request: Request) -> None:
+    async def apply_rate_limits(request: Request) -> None:
         """
-        Applies all rate-limit tiers for contact submissions.
+        Applies all rate-limit tiers for contact submissions off the event loop.
 
-        Limits (fail-open — Redis outage allows the request through):
+        Limits (degraded to in-memory limiter when Redis is unavailable):
           - 10 / day   per validated email address
           - 20 / minute per validated email address
           - 30 / hour  per client IP
           - 30 / hour  per IP+UA fingerprint
         """
-        check_rate_limit(request, "10/day")
-        check_rate_limit(request, "20/minute")
-        check_rate_limit(request, "30/hour", key_func=get_client_ip)
-        check_rate_limit(request, "30/hour", key_func=get_contact_fingerprint_key)
+
+        def _apply_all() -> None:
+            check_rate_limit(request, "10/day")
+            check_rate_limit(request, "20/minute")
+            check_rate_limit(request, "30/hour", key_func=get_client_ip)
+            check_rate_limit(request, "30/hour", key_func=get_contact_fingerprint_key)
+
+        await anyio.to_thread.run_sync(_apply_all)
