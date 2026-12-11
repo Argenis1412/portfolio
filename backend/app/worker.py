@@ -19,6 +19,7 @@ from app.controllers.dependencies import get_send_contact_use_case
 from app.core.queue import RedisStreamsQueue
 from app.core.exceptions import EmailDeliveryError
 from app.core.infrastructure import create_redis_client
+from app.utils.email import mask_email
 from app.worker_metrics import (
     inc_dlq,
     inc_processed,
@@ -148,7 +149,9 @@ class StreamWorker:
         if job_name == "send_contact_email":
             uc = get_send_contact_use_case()
             logger.info(
-                "processing_email_job", job_id=job_id, sender=payload.get("email")
+                "processing_email_job",
+                job_id=job_id,
+                sender=mask_email(payload.get("email", "")),
             )
 
             success = await uc.execute(

@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    # Only infrastructure changes can affect this workflow; avoid depending on
+    # Terraform Cloud availability for backend/frontend pull requests.
+    paths:
+      - 'infrastructure/**'
+      - '.github/workflows/infrastructure.yml'
 
 jobs:
   terraform:
@@ -25,14 +30,38 @@ jobs:
           terraform_version: "1.7.0"
           cli_config_credentials_token: ${{ secrets.TF_API_TOKEN }}
 
-      - name: 🔍 Terraform Init
-        run: terraform init -upgrade
+      # Pull requests validate the configuration without touching remote state,
+      # so a Terraform Cloud outage cannot block unrelated reviews.
+      - name: 🔍 Terraform Init (validation)
+        if: github.event_name == 'pull_request'
+        run: terraform init -backend=false
 
       - name: 🎨 Terraform Format Check
         run: terraform fmt -check
 
+      - name: ✅ Terraform Validate
+        if: github.event_name == 'pull_request'
+        run: terraform validate
+
+      # State-bearing operations stay on main and retry: app.terraform.io
+      # discovery has timed out from GitHub runners on transient outages.
+      - name: 🔍 Terraform Init
+        if: github.event_name == 'push'
+        run: |
+          for attempt in 1 2 3; do
+            if terraform init -upgrade; then
+              exit 0
+            fi
+            echo "::warning::terraform init failed (attempt ${attempt}/3) - retrying in 15s"
+            sleep 15
+          done
+          echo "::error::terraform init failed after 3 attempts"
+          exit 1
+
       - name: 📋 Terraform Plan
         id: plan
+        # Plans need remote state; pull requests only run fmt/validate above.
+        if: github.event_name == 'push'
         run: terraform plan -no-color
         env:
           KOYEB_TOKEN: ${{ secrets.KOYEB_TOKEN }}

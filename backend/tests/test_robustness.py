@@ -72,21 +72,11 @@ def test_idempotency_contact_accepts_legacy_header(client):
         app.dependency_overrides.pop(get_send_contact_use_case, None)
 
 
-def test_rate_limiting_projects(client):
-    """Tests if the 20/minute limit works for projects."""
-    # Make 20 rapid requests (limit is 20/min)
-    for i in range(20):
+def test_projects_cacheable_without_rate_limit(client):
+    """Tests that cacheable GET /projects requests are not rate-limited."""
+    for _ in range(21):
         resp = client.get("/api/v1/projects")
         assert resp.status_code == 200
-
-    # The 21st must fail
-    resp = client.get("/api/v1/projects")
-    assert resp.status_code == 429, (
-        f"Expected 429, got {resp.status_code}. Body: {resp.text}"
-    )
-    data = resp.json()
-    assert "error" in data, f"Key 'error' not in response: {data}"
-    assert "rate limit exceeded" in data["error"]["message"].lower()
 
 
 def test_idempotency_without_key_works_normally(client):

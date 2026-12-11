@@ -90,10 +90,10 @@ async def test_spam_store_redis_down_fallback():
 
 
 @pytest.mark.parametrize("classified", [False, True])
-async def test_email_adapter_timeout_returns_200_backgrounded(client, classified):
+async def test_email_adapter_timeout_returns_503_inline(client, classified):
     """
-    A ConnectTimeout from the Email Adapter must produce HTTP 200 because the delivery
-    happens in the background. The error is only logged.
+    A ConnectTimeout or EmailDeliveryError from the Email Adapter during inline
+    fallback must return HTTP 503 instead of silently succeeding.
     """
     from httpx import ConnectTimeout
     from app.core.exceptions import EmailDeliveryError
@@ -115,14 +115,13 @@ async def test_email_adapter_timeout_returns_200_backgrounded(client, classified
             "name": "Argenis",
             "email": "timeout@test.com",
             "subject": "Timeout test",
-            "message": "This should result in a 200 due to background execution.",
+            "message": "This should result in a 503 due to inline delivery failure.",
         }
         resp = client.post("/api/v1/contact", json=payload)
 
-        # The endpoint returns 200 before the background task fails
-        assert resp.status_code == 200
+        assert resp.status_code == 503
         body = resp.json()
-        assert body["success"] is True
+        assert body["error"]["code"] == "HTTP_ERROR"
     finally:
         app.dependency_overrides.pop(get_send_contact_use_case, None)
 
