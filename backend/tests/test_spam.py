@@ -185,7 +185,7 @@ def test_contact_delivery_runs_once(client, mock_use_case, queue_state):
         assert response.json()["delivery_mode"] == "stream"
         mock_use_case.execute.assert_not_awaited()
     else:
-        assert response.json()["delivery_mode"] == "background_fallback"
+        assert response.json()["delivery_mode"] == "inline_fallback"
         mock_use_case.execute.assert_awaited_once_with(
             **payload, is_suspicious=False, spam_score=0
         )

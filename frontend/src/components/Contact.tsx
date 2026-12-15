@@ -42,8 +42,10 @@ export default function Contact() {
           <ContactCopyButtons email={about?.email || 'argenisbackend@gmail.com'} phone={about?.phone || '(41) 9 9510-3364'} />
         </div>
         <form onSubmit={handleSubmit} noValidate className="min-w-0">
-          <input type="text" name="website" id="hp_website" aria-label="Website" style={{ position: 'absolute', left: '-5000px' }} tabIndex={-1} autoComplete="off" />
-          <input type="text" name="fax" id="hp_fax" aria-label="Fax" style={{ position: 'absolute', left: '-5000px' }} tabIndex={-1} autoComplete="off" />
+          <div aria-hidden="true" inert style={{ position: 'absolute', left: '-5000px' }}>
+            <input type="text" name="website" id="hp_website" tabIndex={-1} autoComplete="off" />
+            <input type="text" name="fax" id="hp_fax" tabIndex={-1} autoComplete="off" />
+          </div>
           <div className="grid gap-4 sm:grid-cols-2">
             {(['name', 'email', 'subject', 'message'] as const).map((field) => {
               const error = field === 'subject' ? undefined : errors[field];

@@ -39,7 +39,6 @@ from app.core.prometheus_aggregation import (
     compute_request_stats,
     reset_p95_baseline,
 )
-from app.core.rate_limit import check_rate_limit
 from app.schemas.about import AboutResponse
 from app.schemas.experiences import Experience, ExperiencesResponse
 from app.schemas.formation import FormationItem, FormationResponse
@@ -175,7 +174,6 @@ async def list_projects(
     """
     Lists all portfolio projects.
     """
-    check_rate_limit(request, "20/minute")
     projects = await get_projects_uc.execute()
 
     projects_summary = [
@@ -257,7 +255,6 @@ async def get_project(
     """
     Retrieves full details of a project.
     """
-    check_rate_limit(request, "20/minute")
     project = await get_project_by_id_uc.execute(project_id)
 
     if not project:

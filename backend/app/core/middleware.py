@@ -17,9 +17,10 @@ from typing import Callable
 import structlog
 from fastapi import Request, Response
 from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.types import ASGIApp
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.adapters.logger_adapter import configure_structlog
+from app.core.handlers import create_error_response, generic_handler
 from app.settings import settings
 from app.core.rate_limit import get_client_ip
 from app.utils.email import mask_email
@@ -84,10 +85,11 @@ def _is_metrics_auth_valid(authorization_header: str | None) -> bool:
         return False
 
     return hmac.compare_digest(
-        username, settings.metrics_basic_auth_username
+        username.encode("utf-8"),
+        settings.metrics_basic_auth_username.encode("utf-8"),
     ) and hmac.compare_digest(
-        password,
-        settings.metrics_basic_auth_password,
+        password.encode("utf-8"),
+        settings.metrics_basic_auth_password.encode("utf-8"),
     )
 
 
@@ -240,10 +242,13 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 
 
 class MetricsAccessMiddleware(BaseHTTPMiddleware):
-    """Restricts /metrics in production using basic auth."""
+    """Restricts /metrics in production (and configured staging) using basic auth."""
 
     async def dispatch(self, request: Request, call_next: Callable) -> Response:
-        if request.url.path != "/metrics" or not settings.is_production:
+        requires_auth = settings.is_production or (
+            settings.environment == "staging" and settings.metrics_basic_auth_enabled
+        )
+        if request.url.path != "/metrics" or not requires_auth:
             return await call_next(request)
 
         if _is_metrics_auth_valid(request.headers.get("authorization")):
@@ -257,3 +262,79 @@ class MetricsAccessMiddleware(BaseHTTPMiddleware):
             status_code=401,
             headers={"WWW-Authenticate": 'Basic realm="metrics"'},
         )
+
+
+_MAX_BODY_BYTES = 16 * 1024  # 16 KB
+
+
+class _PayloadTooLargeError(Exception):
+    """Raised when a streamed request body exceeds the configured limit."""
+
+
+class BodySizeLimitMiddleware:
+    """Pure ASGI middleware that rejects oversized POST bodies with HTTP 413."""
+
+    def __init__(self, app: ASGIApp, max_bytes: int = _MAX_BODY_BYTES) -> None:
+        self.app = app
+        self.max_bytes = max_bytes
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope.get("method") != "POST":
+            await self.app(scope, receive, send)
+            return
+
+        request = Request(scope)
+        content_length = request.headers.get("content-length")
+        if content_length is not None:
+            try:
+                if int(content_length) > self.max_bytes:
+                    response = create_error_response(
+                        code="PAYLOAD_TOO_LARGE",
+                        message="Request body exceeds 16 KB limit.",
+                        status_code=413,
+                        trace_id=getattr(request.state, "request_id", None),
+                    )
+                    await response(scope, receive, send)
+                    return
+            except ValueError:
+                pass
+
+        received_bytes = 0
+
+        async def limited_receive() -> Message:
+            nonlocal received_bytes
+            message = await receive()
+            if message["type"] == "http.request":
+                received_bytes += len(message.get("body", b""))
+                if received_bytes > self.max_bytes:
+                    raise _PayloadTooLargeError()
+            return message
+
+        try:
+            await self.app(scope, limited_receive, send)
+        except _PayloadTooLargeError:
+            response = create_error_response(
+                code="PAYLOAD_TOO_LARGE",
+                message="Request body exceeds 16 KB limit.",
+                status_code=413,
+                trace_id=getattr(request.state, "request_id", None),
+            )
+            await response(scope, receive, send)
+
+
+class UnhandledExceptionMiddleware:
+    """Inner ASGI middleware ensuring 500s still traverse CORS and security headers."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        try:
+            await self.app(scope, receive, send)
+        except Exception as exc:
+            response = await generic_handler(Request(scope), exc)
+            await response(scope, receive, send)

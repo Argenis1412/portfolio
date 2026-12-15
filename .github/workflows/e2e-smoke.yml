@@ -25,7 +25,10 @@ permissions:
 jobs:
   e2e:
     name: Portfolio Playwright Smoke
-    runs-on: ubuntu-latest
+    # ubuntu-latest moved to Ubuntu 26.04, which Playwright 1.60.0 does not
+    # support (Chromium builds start at 1.61.0). Pin the last supported image
+    # and revisit once @playwright/test is >= 1.61.0.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
 
     steps:

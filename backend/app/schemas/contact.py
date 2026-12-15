@@ -49,10 +49,10 @@ class ContactRequest(BaseModel):
         description="Message content",
     )
     # Honeypot fields (should be empty)
-    website: Optional[str] = Field(None, description="Honeypot 1")
-    fax: Optional[str] = Field(None, description="Honeypot 2")
-    company: Optional[str] = Field(None, description="Honeypot 3")
-    middle_name: Optional[str] = Field(None, description="Honeypot 4")
+    website: Optional[str] = Field(None, max_length=200, description="Honeypot 1")
+    fax: Optional[str] = Field(None, max_length=200, description="Honeypot 2")
+    company: Optional[str] = Field(None, max_length=200, description="Honeypot 3")
+    middle_name: Optional[str] = Field(None, max_length=200, description="Honeypot 4")
 
     @field_validator("name")
     @classmethod

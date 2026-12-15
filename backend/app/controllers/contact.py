@@ -11,8 +11,9 @@ from typing import Annotated, Optional
 
 import anyio
 
+import sentry_sdk
 import structlog
-from fastapi import APIRouter, BackgroundTasks, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from app.use_cases.send_contact import SendContactUseCase
 from app.controllers.dependencies import get_send_contact_use_case, get_job_queue
@@ -36,6 +37,7 @@ router = APIRouter(tags=["Contact"])
 
 
 _PROTECTED_TIMEOUT = 10.0
+_INLINE_DELIVERY_TIMEOUT = 10.0
 
 
 async def _protected(operation):
@@ -66,24 +68,36 @@ async def _protected(operation):
     return result
 
 
-async def _process_background_delivery(
+async def _deliver_inline(
     send_contact_uc: SendContactUseCase,
     request_data: ContactRequest,
     is_suspicious: bool,
     spam_score: int,
 ) -> None:
-    """Fallback handler for local environments using BackgroundTasks."""
+    """Deliver contact inline with timeout when durable queue is unavailable."""
     try:
-        await send_contact_uc.execute(
-            name=request_data.name,
-            email=request_data.email,
-            subject=request_data.subject or "",
-            message=request_data.message,
-            is_suspicious=is_suspicious,
-            spam_score=spam_score,
+        with anyio.fail_after(_INLINE_DELIVERY_TIMEOUT):
+            delivered = await send_contact_uc.execute(
+                name=request_data.name,
+                email=request_data.email,
+                subject=request_data.subject or "",
+                message=request_data.message,
+                is_suspicious=is_suspicious,
+                spam_score=spam_score,
+            )
+        if not delivered:
+            raise RuntimeError("Inline contact delivery returned False")
+    except Exception as exc:
+        logger.error(
+            "inline_delivery_fallback_failed",
+            error=str(exc),
+            error_type=type(exc).__name__,
         )
-    except Exception as e:
-        logger.error("background_task_fallback_failed", error=str(e))
+        sentry_sdk.capture_exception(exc)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Message delivery temporarily unavailable. Please try again.",
+        ) from exc
 
 
 @router.post(
@@ -100,7 +114,6 @@ async def _process_background_delivery(
 async def send_contact(
     request: Request,
     contact_request: ContactRequest,
-    background_tasks: BackgroundTasks,
     send_contact_uc: Annotated[
         SendContactUseCase,
         Depends(get_send_contact_use_case),
@@ -137,7 +150,7 @@ async def send_contact(
                 success=True,
                 message="Message sent successfully! I will get back to you soon.",
                 queue_status="queued",
-                delivery_mode="stream" if job_queue else "background_fallback",
+                delivery_mode="stream" if job_queue else "inline_fallback",
                 downstream=downstream,
             )
             return cacheable_response
@@ -167,7 +180,7 @@ async def send_contact(
         # ── 4. Rate limiting ────────────────────────────────────────────────
         # Set identity on request state so the limiter uses email as the key
         request.state.identity = f"email:{contact_request.email.lower().strip()}"
-        _guard.apply_rate_limits(request)
+        await _guard.apply_rate_limits(request)
 
         # ── 5. Classification logging ───────────────────────────────────────
         is_suspicious = spam_score >= SCORE_POSSIBLE_SPAM
@@ -185,8 +198,8 @@ async def send_contact(
             email_domain=email_domain(contact_request.email),
         )
 
-        # ── 6. Delivery (Durable Queue vs Background Tasks) ──────────────────
-        delivery_mode = "background_fallback"
+        # ── 6. Delivery (Durable Queue vs Inline Fallback) ──────────────────
+        delivery_mode = "inline_fallback"
         if job_queue:
             # Durable delivery via Redis Streams
             try:
@@ -203,11 +216,10 @@ async def send_contact(
                 )
                 delivery_mode = "stream"
             except Exception as e:
-                logger.warning("queue_unavailable_fallback_background", error=str(e))
+                logger.warning("queue_unavailable_fallback_inline", error=str(e))
 
-        if delivery_mode == "background_fallback":
-            background_tasks.add_task(
-                _process_background_delivery,
+        if delivery_mode == "inline_fallback":
+            await _deliver_inline(
                 send_contact_uc,
                 contact_request,
                 is_suspicious,

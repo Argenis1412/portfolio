@@ -28,9 +28,11 @@ from app.core.handlers import register_exception_handlers
 from app.core.infrastructure import dispose_all
 from app.core.rate_limit import limiter
 from app.core.middleware import (
+    BodySizeLimitMiddleware,
     MetricsAccessMiddleware,
     RequestMiddleware,
     SecurityHeadersMiddleware,
+    UnhandledExceptionMiddleware,
 )
 from app.core.observability import setup_observability
 from app.worker import StreamWorker
@@ -224,6 +226,12 @@ def _configure_middleware(application: FastAPI) -> None:
     """
     Configures application middleware.
     """
+    # 0. Catch unhandled exceptions inside CORS/SecurityHeaders/RequestMiddleware
+    application.add_middleware(UnhandledExceptionMiddleware)
+
+    # 0.5. Reject oversized POST bodies (> 16 KB) before FastAPI parses them
+    application.add_middleware(BodySizeLimitMiddleware)
+
     # 1. Request ID injection and structured logging
     application.add_middleware(RequestMiddleware)
 
